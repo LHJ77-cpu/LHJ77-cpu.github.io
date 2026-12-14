@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>《赛博机车》在线 3D 交互展厅</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0c10; overflow: hidden;
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+  canvas { display: block; }
+  .hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  .brand { position: absolute; left: 28px; top: 24px; }
+  .brand h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: .04em; color: #e8ecf5; }
+  .brand p { margin: 6px 0 0; font-size: 12px; color: #7c8698; }
+  .presets { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%);
+    display: flex; gap: 14px; padding: 10px 16px; border-radius: 999px;
+    background: rgba(18,20,26,.72); border: 1px solid rgba(255,255,255,.08);
+    backdrop-filter: blur(8px); pointer-events: auto; }
+  .dot { width: 26px; height: 26px; border-radius: 50%; border: 0; cursor: pointer;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); transition: transform .18s; }
+  .dot:hover { transform: translateY(-2px); }
+  .dot.active { box-shadow: 0 0 0 2px #6ea8ff, inset 0 0 0 1px rgba(255,255,255,.3); }
+  .auto { position: absolute; right: 28px; bottom: 30px; pointer-events: auto;
+    padding: 9px 16px; border-radius: 999px; cursor: pointer; font-size: 12px;
+    color: #cfd7e6; background: rgba(18,20,26,.72); border: 1px solid rgba(255,255,255,.1); }
+  .auto.on { color: #0b0c10; background: #9ec1ff; border-color: #9ec1ff; }
+  #loader { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 32px; z-index: 10;
+    background: #0b0c10; color: #8a93a6; font-size: 13px; letter-spacing: .06em;
+    transition: opacity .6s; text-align: center; }
+  #loader.done { opacity: 0; pointer-events: none; }
+  .bar { margin: 14px auto 0; width: 180px; height: 3px; background: rgba(255,255,255,.1);
+    border-radius: 3px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg,#6ea8ff,#c77dff);
+    transition: width .2s; }
+</style>
+</head>
+<body>
+<div id="loader"><div>正在加载赛博机车模型…<div class="bar"><i id="bar"></i></div></div></div>
+<div class="hud">
+  <div class="brand">
+    <h1>《赛博机车》在线 3D 交互展厅</h1>
+    <p>拖拽旋转 · 滚轮缩放 · 0 传统 3D 软件介入</p>
+  </div>
+  <div class="presets" id="presets"></div>
+  <button class="auto on" id="auto">自动旋转：开</button>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ---------------------------------------------------------------- 渲染器
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.28;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+// ---------------------------------------------------------------- 场景
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x0b0c10, 9, 30);
+
+function gradientTexture(top, bottom) {
+  const c = document.createElement('canvas');
+  c.width = 4; c.height = 256;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, top);
+  grad.addColorStop(1, bottom);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+let bgTexture = gradientTexture('#1b1e26', '#07080b');
+scene.background = bgTexture;
+
+// 环境反射（室内影棚 HDR 的等价物，无需外链 HDRI）
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.05).texture;
+
+// ---------------------------------------------------------------- 相机与控制
+const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 120);
+camera.position.set(4.4, 2.6, 5.4);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.55;
+controls.minDistance = 2.2;
+controls.maxDistance = 12;
+controls.maxPolarAngle = Math.PI * 0.52;
+controls.target.set(0, 1.1, 0);
+
+// ---------------------------------------------------------------- 灯光
+const key = new THREE.DirectionalLight(0xffffff, 3.1);
+key.position.set(4.5, 7, 5);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.near = 1;
+key.shadow.camera.far = 32;
+key.shadow.camera.left = -6;
+key.shadow.camera.right = 6;
+key.shadow.camera.top = 6;
+key.shadow.camera.bottom = -6;
+key.shadow.bias = -0.0008;
+key.shadow.radius = 4;
+scene.add(key);
+
+const hemi = new THREE.HemisphereLight(0x9fc4ff, 0x1a1a22, 0.55);
+scene.add(hemi);
+
+const fill = new THREE.DirectionalLight(0x9ecbff, 0.7);
+fill.position.set(-6, 3, 4);
+scene.add(fill);
+
+const backRim = new THREE.DirectionalLight(0x66a6ff, 1.4);
+backRim.position.set(-3.5, 4.2, -6);
+scene.add(backRim);
+
+// 旋转扫光：整组绕 Y 轴转，车漆高光会一路扫过车身
+const spotRig = new THREE.Group();
+scene.add(spotRig);
+const rim = new THREE.SpotLight(0x7fd0ff, 60, 28, Math.PI * 0.16, 0.55, 1.4);
+rim.position.set(0, 5.4, 0);
+rim.castShadow = true;
+rim.shadow.mapSize.set(1024, 1024);
+rim.target.position.set(0, 0.9, 0);
+spotRig.add(rim);
+spotRig.add(rim.target);
+
+const pink = new THREE.PointLight(0xff5fa0, 18, 20, 2);
+pink.position.set(3.6, 1.9, -3.6);
+scene.add(pink);
+
+// 接影地面
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(60, 60),
+  new THREE.ShadowMaterial({ opacity: 0.42 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ---------------------------------------------------------------- 载入模型
+const loader = new GLTFLoader();
+const bar = document.getElementById('bar');
+const loaderEl = document.getElementById('loader');
+
+loader.load(
+  'bike.glb',
+  (gltf) => {
+    const model = gltf.scene;
+    model.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        if (o.material) o.material.envMapIntensity = 1.15;
+      }
+    });
+
+    const pivot = new THREE.Group();
+    pivot.add(model);
+
+    // 1) 按最大边归一化到 3.4，任何来源的模型尺度都一致
+    let box = new THREE.Box3().setFromObject(pivot);
+    let size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+    const scale = 4.2 / maxDim;
+    pivot.scale.setScalar(scale);
+
+    // 2) 再量一次：包围盒中心挪到原点，底面贴地
+    box = new THREE.Box3().setFromObject(pivot);
+    const c2 = box.getCenter(new THREE.Vector3());
+    pivot.position.set(-c2.x, -box.min.y, -c2.z);
+    scene.add(pivot);
+
+    // 3) 按模型高度算机位，避免大模型怼脸、小模型看不清
+    const h = box.max.y - box.min.y;
+    const target = new THREE.Vector3(0, h * 0.45, 0);
+    const dist = Math.max(3.8, h * 3.1);
+    camera.position.copy(target).add(
+      new THREE.Vector3(0.22, 0.38, 0.95).normalize().multiplyScalar(dist)
+    );
+    controls.target.copy(target);
+    controls.update();
+
+    loaderEl.classList.add('done');
+  },
+  (ev) => {
+    if (ev.total) bar.style.width = Math.min(100, (ev.loaded / ev.total) * 100).toFixed(0) + '%';
+    else bar.style.width = '60%';
+  },
+  (err) => {
+    console.error(err);
+    const isFile = location.protocol === 'file:';
+    const dir = location.href.replace(/[^/]*$/, '');
+    loaderEl.innerHTML = '<div style="max-width:760px">' + (isFile
+      ? '<div style="color:#ff8a8a;font-size:16px;font-weight:700;margin-bottom:14px">你现在是双击打开的（file://），浏览器不允许读取本地 glb。</div>'
+        + '<div style="line-height:2.1;color:#9aa4b8">改法：在模型所在文件夹打开 PowerShell，运行<br>'
+        + '<span style="color:#9ec1ff">python -m http.server 8080</span><br>'
+        + '然后浏览器访问 <span style="color:#9ec1ff">http://localhost:8080/bike_viewer.html</span><br>'
+        + '或者直接双击同目录的 <b style="color:#e8ecf5">启动展厅.bat</b></div>'
+      : '<div style="color:#ff8a8a;font-size:16px;font-weight:700;margin-bottom:14px">模型加载失败（服务器起来了，但没读到 bike.glb）。</div>'
+        + '<div style="line-height:2.1;color:#9aa4b8">当前目录：<span style="color:#9ec1ff">' + dir + '</span><br>'
+        + '确认该目录下有 <b style="color:#e8ecf5">bike.glb</b>（约 9 MB），且服务器就是在这个目录启动的。</div>'
+    ) + '</div>';
+  }
+);
+
+// ---------------------------------------------------------------- 环境预设
+const PRESETS = [
+  { key: '#ffffff', keyI: 2.6, rim: '#7fd0ff', rimI: 60, fill: '#9ecbff', fillI: 0.7,
+    pink: '#ff5fa0', pinkI: 18, exp: 1.05, bg: ['#1b1e26', '#07080b'], dot: 'linear-gradient(145deg,#9ec1ff,#2b3345)' },
+  { key: '#ffd9b3', keyI: 2.9, rim: '#ffb36b', rimI: 55, fill: '#ff9c6b', fillI: 0.6,
+    pink: '#ff7a3d', pinkI: 22, exp: 1.0, bg: ['#241a16', '#0b0706'], dot: 'linear-gradient(145deg,#ffd9b3,#7a3f1e)' },
+  { key: '#bfd8ff', keyI: 2.2, rim: '#5aa9ff', rimI: 70, fill: '#6f8cff', fillI: 0.9,
+    pink: '#7b6bff', pinkI: 20, exp: 1.15, bg: ['#0d1522', '#04060a'], dot: 'linear-gradient(145deg,#6f8cff,#101a33)' },
+  { key: '#ffffff', keyI: 1.9, rim: '#ff4fd8', rimI: 80, fill: '#4fd8ff', fillI: 1.0,
+    pink: '#ff2f6d', pinkI: 26, exp: 1.2, bg: ['#1a0f22', '#06040a'], dot: 'linear-gradient(145deg,#ff4fd8,#4fd8ff)' }
+];
+
+const presetsEl = document.getElementById('presets');
+const dots = PRESETS.map((p, i) => {
+  const b = document.createElement('button');
+  b.className = 'dot' + (i === 0 ? ' active' : '');
+  b.style.background = p.dot;
+  b.title = ['影棚', '暖光', '冷夜', '霓虹'][i];
+  b.addEventListener('click', () => applyPreset(i));
+  presetsEl.appendChild(b);
+  return b;
+});
+
+function applyPreset(i) {
+  const p = PRESETS[i];
+  key.color.set(p.key); key.intensity = p.keyI;
+  rim.color.set(p.rim); rim.intensity = p.rimI;
+  fill.color.set(p.fill); fill.intensity = p.fillI;
+  pink.color.set(p.pink); pink.intensity = p.pinkI;
+  renderer.toneMappingExposure = p.exp;
+  bgTexture.dispose();
+  bgTexture = gradientTexture(p.bg[0], p.bg[1]);
+  scene.background = bgTexture;
+  dots.forEach((d, k) => d.classList.toggle('active', k === i));
+}
+applyPreset(0);
+
+// ---------------------------------------------------------------- 交互
+const autoBtn = document.getElementById('auto');
+autoBtn.addEventListener('click', () => {
+  controls.autoRotate = !controls.autoRotate;
+  autoBtn.classList.toggle('on', controls.autoRotate);
+  autoBtn.textContent = '自动旋转：' + (controls.autoRotate ? '开' : '关');
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ---------------------------------------------------------------- 循环
+const clock = new THREE.Clock();
+function tick() {
+  const t = clock.getElapsedTime();
+  spotRig.rotation.y = t * 0.55;
+  pink.position.x = Math.cos(t * 0.5) * 3.6;
+  pink.position.z = Math.sin(t * 0.5) * 3.6;
+  ground.position.y = 0;
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+tick();
+</script>
+</body>
+</html>
